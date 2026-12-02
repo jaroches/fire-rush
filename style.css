@@ -21,6 +21,7 @@ button:active{transform:translateY(4px);box-shadow:0 2px 0 #7a0a1c}
 #barFill{height:100%;width:0;background:linear-gradient(90deg,#c8102e,#ff6a3d);transition:width .2s}
 #hud{position:fixed;top:calc(var(--vv-y, 0px) + env(safe-area-inset-top, 0px) + 16px);left:calc(var(--vv-x, 0px) + env(safe-area-inset-left, 0px) + 12px);width:calc(var(--vv-w, 100%) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 24px);display:flex;justify-content:space-between;align-items:flex-start;z-index:4;pointer-events:none}
 .pill{background:rgba(11,26,51,.72);border:2px solid rgba(255,255,255,.7);border-radius:20px;padding:6px 14px;font-weight:900;font-size:22px;min-width:70px;text-align:center}
+#muteBtn{pointer-events:auto;cursor:pointer;min-width:46px;font-size:16px;padding:6px 10px;font-family:inherit;color:#fff}
 .pill.ball{color:#ffe26a}.pill.small{font-size:16px}
 #over{background:rgba(11,26,51,.75)}
 .stats{display:flex;gap:14px}

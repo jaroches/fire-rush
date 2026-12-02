@@ -470,6 +470,8 @@ function act(a) {
 function tryBuffered() {
   const a = P.buffer; if (!a) return;
   if (a === 'left' || a === 'right') {
+    // A roll already in progress keeps its full sole contact. The next swipe waits, it does not cut this one short.
+    if (SK.m && SK.fade === 0 && SK.m.id === 'rollover') { P.bufferT = Math.max(P.bufferT, (1 - SK.t) * SK.m.T + 0.12); return; }
     const nl = Math.max(0, Math.min(2, P.lane + (a === 'left' ? -1 : 1)));
     // rainbow in the air: the swipe waits (buffered) until the ball is back on the grass, unless a rival forces the switch now
     if (nl !== P.lane && BS.air && !threatAhead(P.lane)) return;
@@ -478,11 +480,11 @@ function tryBuffered() {
   } else if (a === 'up') {
     if (P.grounded || P.sinceGround < COYOTE_T) {
       cancelSkill(); P.vy = JUMP_V; P.grounded = false; P.sinceGround = 1; P.slideT = 0; P.buffer = null;
-      hero.play('Jump_Start', 0.06, 1.6);
+      hero.play('Jump_Start', 0.06, 1.6); audio.whoosh();
     }
   } else if (a === 'down') {
     if (!P.grounded) { P.vy = Math.min(P.vy, -JUMP_V * 1.2); } // fast-fall, then slide when landing (stays buffered)
-    else { cancelSkill(); P.slideT = SLIDE_T; P.buffer = null; hero.play('Roll', 0.06, 1.35); }
+    else { cancelSkill(); P.slideT = SLIDE_T; P.buffer = null; if (hero && hero.currentName !== 'Jog_Fwd_Loop') syncJogPhase(0.05); audio.whoosh(); }
   }
 }
 addEventListener('keydown', (e) => {
@@ -548,9 +550,13 @@ function startGame() {
   if (S.state === 'loading') return;
   resetGame(); S.state = 'play'; show('title', false); show('over', false); show('hud', true); show('controls', showControls);
   hero.play('Jog_Fwd_Loop', 0.2, 1.25);
+  audio.unlock(); audio.music(true);
 }
-function gameOver() {
-  S.state = 'over'; SK.m = null; SK.prev = null; hero.model.rotation.y = Math.PI; hero.play("Death01", 0.08, 1.2); show("controls", false); hero.model.position.set(0, 0, 0); if (footBall) footBall.position.set(...B0);
+function gameOver(kind) {
+  S.state = 'over'; S.death = kind || 'rival'; SK.m = null; SK.prev = null; P.slideT = 0; hero.model.rotation.set(0, Math.PI, 0); hero.play("Death01", 0.08, 1.2); show("controls", false); hero.model.position.set(0, 0, 0); if (footBall) footBall.position.set(...B0);
+  const tripped = kind === 'barrier' || kind === 'bar';
+  const title = $('oTitle'); if (title) title.textContent = tripped ? 'TRIPPED!' : 'TACKLED!';
+  audio.thud(); audio.music(false); audio.crowd(false);
   if (S.score > S.best) { S.best = Math.floor(S.score); localStorage.setItem('fireRushBest', S.best); }
   $('oScore').textContent = Math.floor(S.score); $('oBalls').textContent = S.ballsN; $('oDist').textContent = Math.floor(S.dist) + 'm';
   $('oBest').textContent = 'Best: ' + S.best; $('tBest').textContent = S.best;
@@ -653,7 +659,7 @@ function mcFootOri(m, d, side, t, out) {
   let pitch = Math.atan2(_mv2.y, h) - 0.18; pitch = Math.max(-0.5, Math.min(0.7, pitch));
   const tc = m.touches[0];
   if (side === mcRollSide(m, d)) { const k = Math.min(1, Math.max(0, Math.min(t - tc.t0 + 0.05, tc.t1 + 0.05 - t) / 0.05));
-    if (tc.surf === 'sole') pitch = pitch * (1 - k) - 0.25 * k; else if (tc.surf === 'inside') { pitch *= 1 - k; yaw = yaw * (1 - k) + d * 0.3 * k; } else if (tc.surf === 'outside') { pitch *= 1 - k; yaw = yaw * (1 - k) + d * 0.25 * k; } } // heel up / toe down on the ball
+    if (tc.surf === 'sole') pitch = pitch * (1 - k) + 0.4 * k; else if (tc.surf === 'inside') { pitch *= 1 - k; yaw = yaw * (1 - k) + d * 0.3 * k; } else if (tc.surf === 'outside') { pitch *= 1 - k; yaw = yaw * (1 - k) + d * 0.25 * k; } } // +X lifts the toes; the sole faces down
   return out.setFromEuler(_eu.set(pitch, yaw, 0, 'YXZ'));
 }
 // ankle target in G: captured ankle; the rolling foot is raised onto the top of the ball around the contact window
@@ -723,14 +729,17 @@ function startRoll(d, th) {
   beginMove();
   SK.m = mocapOn() ? ROLLOVER_MC : ROLLOVER; SK.lock = {}; SK.rate = 1; SK.d = d; SK.t = 0; SK.fade = 0; SK.skill = false; SK._exit = false;
   // The sole is shifted onto the ball where it actually is (old lane), then the captured path carries it across.
-  const ox = Math.max(-0.35, Math.min(0.35, BS.p.x - B0[0])), oz = Math.max(-0.35, Math.min(0.35, BS.p.z - B0[2]));
+  const ox = Math.max(-0.7, Math.min(0.7, BS.p.x - B0[0])), oz = Math.max(-0.55, Math.min(0.45, BS.p.z - B0[2]));
   SK.ballOff = new THREE.Vector3(ox, 0, oz);
+  SK.beatOn = false;
+  audio.whoosh();
   SK.ev = th && th.o ? Math.max(0.08, th.tti * 0.75) : 0;
   SK.rolls = (SK.rolls || 0) + 1;
   const o = th && th.o;
   if (o && !o.userData.beaten) { o.userData.beaten = true; P.beaten = (P.beaten || 0) + 1; }
 }
 const SK = { prev: null, m: null, d: 1, t: 0, w: 0, fade: 0, last: -1, combo: 0, comboT: 0, fov: 0, count: {} };
+const BEAT = { t: -1 }; // 0.12s readability ease on the sole-contact frame
 function cancelSkill() { if (SK.m) { SK.m = null; SK.prev = null; SK.fade = 0; if (P.laneT < 1) { P.fromX = P.x; P.laneT = 0; } } }
 const _q = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _fq = new THREE.Quaternion(), _e = new THREE.Euler(), _yq = new THREE.Quaternion(), _Y = new THREE.Vector3(0, 1, 0);
 function rotFrame(bone, x, y, z) {
@@ -877,6 +886,20 @@ function ikLeg(side, target, footQ, hint) {
   aimBone(ca, _b.subVectors(_F, _K), _c.subVectors(Tc, _K));
   ca.getWorldQuaternion(_q2); fo.quaternion.copy(_q2.invert().multiply(footQ)); fo.updateMatrixWorld(true);
 }
+function ikArm(side, target, handQ, hint) {
+  const b = hero.bones, th = b['upperarm_' + side], ca = b['lowerarm_' + side], fo = b['hand_' + side];
+  if (!th || !ca || !fo) return;
+  th.getWorldPosition(_H); ca.getWorldPosition(_K); fo.getWorldPosition(_F);
+  const l1 = _H.distanceTo(_K), l2 = _K.distanceTo(_F);
+  _u.subVectors(target, _H); let dd = _u.length(); _u.divideScalar(dd || 1); dd = Math.min(Math.max(dd, Math.abs(l1 - l2) + 0.02), l1 + l2 - 0.003);
+  _n.copy(hint).addScaledVector(_u, -hint.dot(_u)); if (_n.lengthSq() < 1e-6) _n.set(-1, 0.2, 0); _n.normalize();
+  const a = (l1 * l1 - l2 * l2 + dd * dd) / (2 * dd), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+  const Kt = _a.copy(_H).addScaledVector(_u, a).addScaledVector(_n, h), Tc = _T.copy(_H).addScaledVector(_u, dd);
+  aimBone(th, _b.subVectors(_K, _H), _c.subVectors(Kt, _H));
+  ca.getWorldPosition(_K); fo.getWorldPosition(_F);
+  aimBone(ca, _b.subVectors(_F, _K), _c.subVectors(Tc, _K));
+  ca.getWorldQuaternion(_q2); fo.quaternion.copy(_q2.invert().multiply(handQ)); fo.updateMatrixWorld(true);
+}
 // Sample the jog once so a landing, slide, or roll-over can re-enter on the matching step.
 function bakeJog() {
   if (!hero || !hero.actions || !hero.actions.Jog_Fwd_Loop || hero._jogBake) return;
@@ -1008,7 +1031,7 @@ function driveMocap() {
 }
 // ball on grass: rolling resistance + aerodynamic drag, decelerating the WORLD velocity (lateral wx, forward = run speed - vz)
 // a = ROLL.a0 + ROLL.cd * v^2  (a0 = 0.8 m/s^2 ~ mu_r 0.08 on short grass; cd = rho*Cd*A/(2m) = 1.2*0.25*0.038/(2*0.43) = 0.0133 /m)
-const ROLL = { a0: 0.8, cd: 0.0133, rf: 0.045, e: 0.35, ahead: 0.25, gatherT: 0.15, leadX: 0.1, gGap: 0.09 };
+const ROLL = { a0: 0.8, cd: 0.0133, rf: 0.045, e: 0.35, ahead: 0.16, gatherT: 0.15, leadX: 0.1, gGap: 0.09 };
 // flight (rainbow): gravity, quadratic air drag (same cd), Magnus from the flick's topspin (kM = rho*A*r*Cl/(m*w*r) ~ 0.0025 s), grass bounce
 const AIR = { g: 9.81, kM: 0.0025, e: 0.35, fr: 0.12, settle: 0.7, peak: 2.05, zLand: -1.55, spin: -18 };
 // one airborne / bouncing step of the ball (G frame of the runner, which moves forward at S.speed and sideways by lat)
@@ -1072,10 +1095,19 @@ function ballRoll(dt, lat) {
 function capsuleAt(s, out0, out1) { const a = BS.subA; out0.lerpVectors(_fcp[s][0], _fc[s][0], a); out1.lerpVectors(_fcp[s][1], _fc[s][1], a); }
 function ballStep(dt, lat, now) {
   if (BS.penHold) return;
+  if (P.slideT > 0 && !SK.m) { // feet-first slide: poke the ball ahead, then bring it back to the feet
+    const u = 1 - P.slideT / SLIDE_T;
+    const poke = Math.sin(Math.min(1, u / 0.35) * Math.PI);
+    const wz = -0.42 - 0.55 * poke;
+    BS.p.x += (0 - BS.p.x) * Math.min(1, dt * 14);
+    BS.p.z += (wz - BS.p.z) * Math.min(1, dt * 10);
+    BS.p.y = BR; BS.wx *= 0.4; BS.vz *= 0.4;
+    return;
+  }
   if (BS.air) { // flight / bounce (rainbow): no foot contact, no gather until it is back on the grass
     const st = { x: BS.p.x, y: BS.p.y, z: BS.p.z, wx: BS.wx, vz: BS.vz, vy: BS.vy, w: BS.w, air: true, bounces: 0 };
     airStep(st, dt, S.speed); BS.p.set(st.x - lat, st.y, st.z); BS.wx = st.wx; BS.vz = st.vz; BS.vy = st.vy; BS.w = st.w; BS.air = st.air;
-    if (st.bounces) { BS.bounces = (BS.bounces || 0) + 1; if (BS.bounces === 1) { BS.tLand = now; if (BS.rel) BS.rel.land = { t: +(now - BS.rel.t).toFixed(3), x: +((P.x + BS.p.x) - BS.tgtX).toFixed(3), tl: +BS.flight.tLand.toFixed(3), tg: +BS.flight.tGather.toFixed(3), z: +BS.p.z.toFixed(2) }; } }
+    if (st.bounces) { BS.bounces = (BS.bounces || 0) + 1; if (BS.bounces === 1) { BS.tLand = now; if (BS.rel) BS.rel.land = { t: +(now - BS.rel.t).toFixed(3), x: +((P.x + BS.p.x) - (BS.tgtX || 0)).toFixed(3), tl: BS.flight ? +BS.flight.tLand.toFixed(3) : 0, tg: BS.flight ? +BS.flight.tGather.toFixed(3) : 0, z: +BS.p.z.toFixed(2) }; } }
     if (!BS.air) BS.p.y = BR; return; }
   // exact integration of dv/dt = -(a0 + cd v^2) along the ground velocity (frame-rate independent)
   let wx = BS.wx || 0, u = S.speed - (BS.vz || 0); const sp = Math.hypot(wx, u); let dist = 0;
@@ -1101,8 +1133,15 @@ function ballStep(dt, lat, now) {
     } else { BS.gstat.miss++; BS.gstat.gaps.push(+G.best.toFixed(3)); }
   }
   // safety net only (counted): ball lost behind / far away from the runner
-  if (!SK.m && !(BS.gather && !BS.gather.done && BS.gather.flight) && (BS.p.z > 0.1 || Math.abs(BS.p.x) > 0.9 || BS.p.z < -1.6)) { BS.assist = (BS.assist || 0) + dt; // steer back (critically damped), no snap
-    const wn = 6; BS.wx += ((0 - BS.p.x) * wn * wn - (BS.wx - (BS.latv || 0)) * 2 * wn) * dt; BS.vz += ((B0[2] - BS.p.z) * wn * wn - BS.vz * 2 * wn) * dt; }
+  if (!SK.m && !(BS.gather && !BS.gather.done && BS.gather.flight)) {
+    BS.drift = Math.max(BS.drift || 0, Math.abs(BS.p.x));
+    // Keep the dribble inside one stride of the lead foot, and out of the next lane (|x| of 1.1 is the lane boundary).
+    const wide = Math.abs(BS.p.x) > 0.28, deep = BS.p.z < -0.78 || BS.p.z > -0.18;
+    if (wide || deep) { BS.assist = (BS.assist || 0) + dt;
+      const wn = Math.abs(BS.p.x) > 0.45 ? 9 : 6;
+      BS.wx += ((0 - BS.p.x) * wn * wn - (BS.wx - (BS.latv || 0)) * 2 * wn) * dt;
+      BS.vz += ((B0[2] - BS.p.z) * wn * wn - BS.vz * 2 * wn) * dt; }
+  }
 }
 // feet as capsules (ankle -> toe tip, radius rf): no interpenetration; a forward-swinging foot in the jog = a dribble touch
 function footCollide(dt, latv) {
@@ -1127,7 +1166,7 @@ function footCollide(dt, latv) {
     let nx = vrx + n.x * ap, nz = vrz + n.z * ap;
     if (dribble || regather) { // dribble touch: push it ~ROLL.ahead m ahead (it rolls back to the foot under grass friction), steer to centre
       const a = ballDecel(S.speed); nz = -Math.min(3.5, Math.sqrt(2 * a * ROLL.ahead)); const tr = 2 * -nz / a; nx = Math.max(-2, Math.min(2, -BS.p.x / tr));
-      BS.touches = (BS.touches || 0) + 1; if (regather) BS.gap = Math.max(BS.gap || 0, Math.abs(pt.x - BS.p.x) - BR); BS.reach = false;
+      BS.touches = (BS.touches || 0) + 1; if ((BS.touches % 2) === 1) audio.tick(); if (regather) BS.gap = Math.max(BS.gap || 0, Math.abs(pt.x - BS.p.x) - BR); BS.reach = false;
       if (BS.rel && !BS.rel.lead) BS.rel.lead = { side: s, dt: +(S.t - BS.rel.t).toFixed(3), x: +(BS.p.x * BS.rel.d).toFixed(3), ahead: +(q.z - BS.p.z).toFixed(3) };
     }
     BS.wx = nx + latv; BS.vz = nz; BS.hits = (BS.hits || 0) + 1;
@@ -1171,10 +1210,20 @@ function applySkillPose(dt) {
     for (const s of SIDES) {
       b['foot_' + s].getWorldPosition(_tw[s]); b['foot_' + s].getWorldQuaternion(_tq[s]);
       _hint[s].set(0, 0, -1).applyQuaternion(_gq).add(_a.set(0, 0.25, 0));
+      let soleDown = false;
       for (const sk of list) {
         const w = moveW(sk); if (w <= 0) continue; const t = Math.min(1, sk.t) * sk.m.T;
         footTargetG(sk.m, sk.d, s, t, _mp);
         if (sk === SK && sk.m.id === 'rollover' && s === mcRollSide(sk.m, sk.d) && SK.ballOff) _mp.add(SK.ballOff);
+        if (sk === SK && sk.fade === 0 && sk.m.id === 'rollover' && s === mcRollSide(sk.m, sk.d)) {
+          const tc0 = sk.m.touches && sk.m.touches[0];
+          if (tc0 && t >= tc0.t0 && t <= tc0.t1) {
+            // Ankle directly over the ball, high enough for a bent knee. The sole is posed separately.
+            soleDown = true;
+            const ballX = _mp.x, ballZ = Math.max(-0.55, Math.min(-0.38, _mp.z));
+            _mp.set(ballX, BR + 0.15, ballZ);
+          }
+        }
         if (sk.m.mc && sk.fade === 0 && s !== mcRollSide(sk.m, sk.d) && !mcOwns(sk.m, sk.d, s)) {
           // Support foot grips the turf while the sole is on the ball, then eases off over ~0.08s.
           sk.lock = sk.lock || {}; let L = sk.lock[s];
@@ -1194,10 +1243,16 @@ function applySkillPose(dt) {
           }
         }
         hero.group.localToWorld(_mp);
-        footOri(sk.m, sk.d, s, t, _mq); _mq.premultiply(_gq).multiply(FOOT_REL[s]);
+        footOri(sk.m, sk.d, s, t, _mq);
+        if (sk === SK && sk.fade === 0 && sk.m.id === 'rollover' && s === mcRollSide(sk.m, sk.d)) {
+          const tc0 = sk.m.touches && sk.m.touches[0];
+          if (tc0 && t >= tc0.t0 && t <= tc0.t1) _mq.setFromEuler(_eu.set(0.65, sk.d * 0.08, 0, 'YXZ'));
+        }
+        _mq.premultiply(_gq).multiply(FOOT_REL[s]);
         _tw[s].lerp(_mp, w); _tq[s].slerp(_mq, w);
         footOri(sk.m, sk.d, s, t, _q3); _hint[s].lerp(_a.set(0, 0.2, -1).applyQuaternion(_q3).applyQuaternion(_gq), w);
       }
+      if (soleDown) _hint[s].set(0, 1.25, -0.2);
       ikLeg(s, _tw[s], _tq[s], _hint[s]);
     }
   }
@@ -1233,7 +1288,12 @@ function applySkillPose(dt) {
     if (tc) {
       // contact: pin the ball to the ACTUAL foot surface after IK (exact contact even if IK clamps or blends)
       const fo = b['foot_' + tc.side]; fo.getWorldPosition(_bw); fo.getWorldQuaternion(_q1); _q1.multiply(_q2.copy(FOOT_REL[tc.side]).invert());
-      _bw.add(surfOff(tc.side, tc.surf, _c).applyQuaternion(_q1)); hero.group.worldToLocal(_bw); _bw.y = Math.max(BR, _bw.y);
+      if (SK.m.id === 'rollover' && tc.surf === 'sole') {
+        // Keep the ball under the arch. The dorsiflexed sole offset would throw it out to the toe.
+        hero.group.worldToLocal(_bw); _bw.y = BR; _bw.z -= 0.07;
+      } else {
+        _bw.add(surfOff(tc.side, tc.surf, _c).applyQuaternion(_q1)); hero.group.worldToLocal(_bw); _bw.y = Math.max(BR, _bw.y);
+      }
       BS.p.copy(_bw); pinned = tc; phys = false;
     } else if (t < last || !aimedMove(SK.m)) { freeBall(SK, t, BS.p); phys = false; } // only the airborne rainbow keeps its authored flight
   }
@@ -1282,6 +1342,98 @@ function applySkillPose(dt) {
   if (BS.p.y < BR + 0.03 && dist > 1e-5) { _a.set(tz, 0, -tx).normalize(); _q1.setFromAxisAngle(_a, dist / BR); fb.quaternion.premultiply(_q1); }
   else if (BS.p.y >= BR + 0.03) { _q1.setFromAxisAngle(_a.set(1, 0, 0), (BS.air ? BS.w : -12) * dt); fb.quaternion.premultiply(_q1); }
   SK.pinned = pinned ? pinned.side + ':' + pinned.surf : null;
+  if (pinned && pinned.surf === 'sole' && !SK.beatOn) { SK.beatOn = true; if (BEAT.t < 0) BEAT.t = 0.02; audio.tick(); }
+  if (P.slideT > 0 && !(SK.m && SK.fade === 0)) poseSlide();
+  else if (P.slideT <= 0 && hero.model) { if (hero.model.position.y < -0.01) hero.model.position.y = 0; if (Math.abs(hero.model.rotation.x) > 0.01) hero.model.rotation.x = 0; }
+}
+const _skinM = new THREE.Matrix4(), _skinV = new THREE.Vector3(), _skinA = new THREE.Vector3();
+// Lowest skinned vertex. hipMin is the pelvis/thigh/spine shell (the butt), minY is the whole body.
+function skinnedMinY(root) {
+  let minY = 1e9, hipMin = 1e9;
+  if (!root) return { minY, hipMin };
+  root.updateWorldMatrix(true, true);
+  root.traverse(o => {
+    if (!o.isSkinnedMesh || !o.skeleton || !o.geometry.attributes.position) return;
+    const pos = o.geometry.attributes.position, si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
+    if (!si || !sw) return;
+    o.skeleton.update();
+    const bm = o.skeleton.boneMatrices, bones = o.skeleton.bones, bind = o.bindMatrix, ibind = o.bindMatrixInverse;
+    for (let i = 0; i < pos.count; i++) {
+      _skinV.fromBufferAttribute(pos, i).applyMatrix4(bind);
+      _skinA.set(0, 0, 0);
+      let hipW = 0, top = 0, topB = 0;
+      for (let k = 0; k < si.itemSize; k++) {
+        const w = sw.getComponent(i, k); if (w < 1e-4) continue;
+        const bi = si.getComponent(i, k);
+        if (w > top) { top = w; topB = bi; }
+        _skinM.fromArray(bm, bi * 16);
+        const e = _skinM.elements, x = _skinV.x, y = _skinV.y, z = _skinV.z;
+        _skinA.x += (e[0] * x + e[4] * y + e[8] * z + e[12]) * w;
+        _skinA.y += (e[1] * x + e[5] * y + e[9] * z + e[13]) * w;
+        _skinA.z += (e[2] * x + e[6] * y + e[10] * z + e[14]) * w;
+      }
+      const nm = bones[topB] && bones[topB].name || '';
+      if (/pelvis|thigh/.test(nm)) hipW = 1;
+      _skinV.copy(_skinA).applyMatrix4(ibind).applyMatrix4(o.matrixWorld);
+      if (_skinV.y < minY) minY = _skinV.y;
+      if (hipW && _skinV.y < hipMin) hipMin = _skinV.y;
+    }
+  });
+  return { minY, hipMin };
+}
+function poseSlideLimbs(extend) {
+  hero.group.updateMatrixWorld(true);
+  hero.bones.pelvis.getWorldPosition(_np);
+  const hip = { x: _np.x, y: _np.y, z: _np.z };
+  // Lead leg long, trail leg folded under. Ankle targets stay clear of the grass so the boots do too.
+  const feet = {
+    r: { x: hip.x + 0.16, y: 0.16, z: hip.z - 0.78 * extend - 0.12 },
+    l: { x: hip.x - 0.16, y: 0.15, z: hip.z + 0.06 },
+  };
+  for (const s of SIDES) {
+    const f = feet[s];
+    _mp.set(f.x, f.y, f.z);
+    _mq.setFromEuler(_eu.set(s === 'r' ? 0.2 : 0.1, 0, 0, 'YXZ'));
+    hero.group.getWorldQuaternion(_q1);
+    ikLeg(s, _mp, _q1.clone().multiply(_mq).multiply(FOOT_REL[s]), _a.set(s === 'r' ? 0.1 : -0.15, s === 'r' ? 0.45 : 0.9, s === 'r' ? -0.2 : 0.35));
+  }
+  hero.group.updateMatrixWorld(true);
+  hero.bones.pelvis.getWorldPosition(_np);
+  const shoulder = hero.bones.upperarm_l.getWorldPosition(_H);
+  const elbow = hero.bones.lowerarm_l.getWorldPosition(_K);
+  const hand = hero.bones.hand_l.getWorldPosition(_F);
+  const reach = Math.max(0.2, shoulder.distanceTo(elbow) + elbow.distanceTo(hand) - 0.05);
+  _mp.set(shoulder.x - 0.12, 0.07, shoulder.z + 0.28);
+  const arm = _u.subVectors(_mp, shoulder);
+  if (arm.length() > reach) { arm.setLength(reach); _mp.copy(shoulder).add(arm); }
+  _mq.setFromEuler(_eu.set(1.1, 0, 0.4, 'YXZ'));
+  hero.group.getWorldQuaternion(_q1);
+  ikArm('l', _mp, _q1.clone().multiply(_mq), _a.set(-0.9, 0.15, 0.2));
+}
+function poseSlide() {
+  // Feet-first slide. The lean is the whole model, about 35°. The feet are replanted after the body is lifted, so the hips can sit on the grass without the mesh going through it.
+  if (!hero || !hero.bones.foot_l || !FOOT_REL.l || !hero.bones.pelvis) return;
+  const u = 1 - P.slideT / SLIDE_T;
+  const extend = Math.sin(Math.min(1, u / 0.18) * Math.PI * 0.5);
+  hero.model.position.set(0, 0, 0);
+  hero.model.rotation.x = 0.8 * extend;
+  hero.model.rotation.y = Math.PI;
+  hero.group.updateMatrixWorld(true);
+  hero.group.getWorldQuaternion(_gq);
+  if (hero.bones.clavicle_l) rotFrame(hero.bones.clavicle_l, 0.7 * extend, 0, -0.35 * extend);
+  if (hero.bones.upperarm_l) rotFrame(hero.bones.upperarm_l, 1.1 * extend, 0.2 * extend, -0.4 * extend);
+  if (hero.bones.upperarm_r) rotFrame(hero.bones.upperarm_r, 0.15 * extend, 0, 0.8 * extend);
+  poseSlideLimbs(extend);
+  let g = skinnedMinY(hero.model);
+  if (g.minY < -0.01) { hero.model.position.y += -0.005 - g.minY; poseSlideLimbs(extend); g = skinnedMinY(hero.model); }
+  if (g.hipMin > 0.035) {
+    hero.model.position.y -= Math.min(0.6, g.hipMin - 0.012);
+    poseSlideLimbs(extend);
+    g = skinnedMinY(hero.model);
+    if (g.minY < -0.01) { hero.model.position.y += -0.005 - g.minY; poseSlideLimbs(extend); g = skinnedMinY(hero.model); }
+  }
+  // Bring the lowest vertex onto the grass. Feet are replanted, so this seats the hips.
+  if (g.minY > 0.02) { hero.model.position.y -= g.minY - 0.012; poseSlideLimbs(extend); }
 }
 // streak trail + dust puff
 const trail = [];
@@ -1397,13 +1549,13 @@ function updatePlay(dt, rdt = dt) {
     let ob0 = 0, ob1 = 0;
     if (u.type === 'barrier') { ob0 = 0; ob1 = u.h; } else if (u.type === 'bar') { ob0 = u.y0; ob1 = 2.0; } else if (u.type === 'train') { ob0 = 0; ob1 = 3; } else { ob0 = 0; ob1 = 1.75; }
     if (u.type === 'rival' && u.beaten && u.lane !== P.lane) continue;
-    if (hb.y1 > ob0 && hb.y0 < ob1) { shake = 0.4; gameOver(); return; }
+    if (hb.y1 > ob0 && hb.y0 < ob1) { shake = 0.4; gameOver(u.type); return; }
   }
   for (let i = balls.length - 1; i >= 0; i--) {
     const b = balls[i]; b.position.z += dz; b.rotation.y += dt * 4;
     if (b.position.z > 10) { release(b); balls.splice(i, 1); continue; }
     if (Math.abs(b.position.x - P.x) < 0.8 && Math.abs(b.position.z) < 0.7 && Math.abs(b.position.y - (P.y + 0.8)) < 1.1) {
-      S.ballsN++; S.score += 25; release(b); balls.splice(i, 1);
+      S.ballsN++; S.score += 25; audio.chime(); release(b); balls.splice(i, 1);
     }
   }
   $('hScore').textContent = Math.floor(S.score); $('hBalls').textContent = '⚽ ' + S.ballsN; $('hDist').textContent = Math.floor(S.dist) + ' m';
@@ -1414,8 +1566,16 @@ function frame() {
   clock.update(); let rdt = Math.min(clock.getDelta(), 1 / 20) * (window.__timeScale || 1);
   if (window.__manual) { rdt = window.__stepDt || 0; window.__stepDt = 0; } // test hook: deterministic stepping
   if (S.state === 'play') updateSlowMo(rdt); else { SM.g = 1; SM.t = SM.delay = -1; }
-  const dt = rdt * SM.g; // global game time scale (slow-mo)
+  let beat = 1;
+  if (BEAT.t >= 0) { BEAT.t += rdt; const u = BEAT.t / 0.12; if (u >= 1) BEAT.t = -1; else beat = 1 - 0.2 * Math.sin(u * Math.PI); }
+  const dt = rdt * SM.g * beat; // global game time scale (slow-mo), plus a 0.12s roll-contact ease
   if (S.state === 'play') updatePlay(dt, rdt);
+  if (S.state === 'play' && penalty.active && penalty.active()) {
+    const ph = window.__penalty && window.__penalty.phase, res = window.__penalty && window.__penalty.result;
+    audio.crowd(ph === 'countdown' || ph === 'runup' || ph === 'contact' || ph === 'flight' || ph === 'netcam' || ph === 'result');
+    if (ph && ph !== audio._ph) { if (ph === 'contact') audio.tone(78, 0.1, 'sine', 0.22); audio._ph = ph; }
+    if (res && audio._res !== res) { audio._res = res; if (res === 'goal') audio.roar(); else if (res === 'save') audio.groan(); }
+  } else if (audio._res) { audio._res = ''; audio.crowd(false); }
   if (S.state === 'over') { for (const o of obstacles) if (o.userData.type === 'rival') o.userData.runner.update(dt); }
   if (hero) { driveMocap(); hero.update(dt); if (S.state === 'play') { applySkillPose(dt); jogMatch(dt); penalty.pose(dt); } }
   updateFX(dt, S.state === 'play' ? S.speed * dt : 0);
@@ -1436,7 +1596,12 @@ function frame() {
     camera.position.copy(camPos);
     if (shake > 0) { shake -= dt; camera.position.x += (Math.random() - .5) * shake * .5; camera.position.y += (Math.random() - .5) * shake * .5; }
     camLook.set(P.x * 0.8, 1.25 + P.y * 0.3, -7); camera.lookAt(camLook);
+    if (BEAT.t >= 0 && !(penalty.active && penalty.active())) {
+      const dip = Math.sin(Math.min(1, BEAT.t / 0.12) * Math.PI);
+      camera.position.y -= 0.38 * dip; camLook.y -= 0.2 * dip; camera.lookAt(camLook);
+    }
     if (window.__camLow) { camera.position.set(P.x + 0.9, 0.75, 2.3); camera.lookAt(P.x - 0.1, 0.25, -0.6); } // test/render hook only (game camera unchanged)
+    if (window.__camSide) { camera.position.set(P.x + 3.4, 1.45, 1.5); camera.lookAt(P.x, 0.45, -0.15); }
     else penalty.applyCam(dt);
   }
   if (S.state !== 'title') faceL.intensity = 0;
@@ -1455,7 +1620,59 @@ const penalty = createPenalty({
   baseFov: () => { const b = viewBox(); return b.w / Math.max(1, b.h) < 0.75 ? 72 : 62; },
   scratch: { q: new THREE.Quaternion(), axis: new THREE.Vector3(), v: new THREE.Vector3(), v2: new THREE.Vector3() }
 });
-window.__fireRush = { feetG: () => SIDES.map(s => { const v = hero.bones["ball_" + s].getWorldPosition(new THREE.Vector3()); hero.group.worldToLocal(v); return s + ":" + v.x.toFixed(2) + "," + v.y.toFixed(2) + "," + v.z.toFixed(2); }).join(" "), S, P, SK, SM, SLOW, MOVES, ROLLOVER, BS, SURF, FOOT_REL, act, get footBall() { return footBall; }, get hero() { return hero; }, THREE, startGame, penalty };
+window.__fireRush = { feetG: () => SIDES.map(s => { const v = hero.bones["ball_" + s].getWorldPosition(new THREE.Vector3()); hero.group.worldToLocal(v); return s + ":" + v.x.toFixed(2) + "," + v.y.toFixed(2) + "," + v.z.toFixed(2); }).join(" "), S, P, SK, SM, SLOW, MOVES, ROLLOVER, BS, SURF, FOOT_REL, act, get footBall() { return footBall; }, get hero() { return hero; }, THREE, startGame, gameOver, penalty, BEAT, skinnedMinY: () => skinnedMinY(hero.model) };
+
+// Synthesized in the browser. No sample files. The context stays closed until the first tap.
+const audio = {
+  ctx: null, master: null, muted: false, musicOn: false, crowdOn: false, _goal: '',
+  unlock() {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    if (!this.ctx) {
+      this.ctx = new AC();
+      this.master = this.ctx.createGain(); this.master.gain.value = 0.35; this.master.connect(this.ctx.destination);
+      this._bed = this.ctx.createGain(); this._bed.gain.value = 0; this._bed.connect(this.master);
+      const n = this.ctx.createBuffer(1, this.ctx.sampleRate * 2, this.ctx.sampleRate), d = n.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      this._noise = n;
+      this._crowdSrc = this.ctx.createBufferSource(); this._crowdSrc.buffer = n; this._crowdSrc.loop = true;
+      const f = this.ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 420;
+      this._crowdSrc.connect(f); f.connect(this._bed); this._crowdSrc.start();
+    }
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+  },
+  _go() { return this.ctx && !this.muted; },
+  tone(freq, dur, type, gain) {
+    if (!this._go()) return; const t = this.ctx.currentTime, o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(Math.max(40, freq * 0.5), t + dur);
+    g.gain.setValueAtTime(gain || 0.2, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.02);
+  },
+  noise(dur, freq, gain) {
+    if (!this._go()) return; const t = this.ctx.currentTime, s = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+    s.buffer = this._noise; f.type = 'bandpass'; f.frequency.value = freq || 800; f.Q.value = 0.7;
+    g.gain.setValueAtTime(gain || 0.12, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f); f.connect(g); g.connect(this.master); s.start(t); s.stop(t + dur + 0.02);
+  },
+  tick() { this.tone(210, 0.05, 'triangle', 0.12); this.noise(0.04, 1400, 0.05); },
+  whoosh() { this.noise(0.12, 900, 0.08); },
+  chime() { this.tone(880, 0.08, 'sine', 0.1); this.tone(1320, 0.1, 'sine', 0.06); },
+  thud() { this.tone(90, 0.18, 'sine', 0.28); this.noise(0.1, 200, 0.12); },
+  roar() { this.noise(0.45, 500, 0.16); this.tone(180, 0.3, 'sawtooth', 0.04); },
+  groan() { this.noise(0.35, 240, 0.1); this.tone(110, 0.28, 'sine', 0.06); },
+  crowd(on) { if (!this.ctx || !this._bed) return; this.crowdOn = !!on; this._bed.gain.setTargetAtTime(on && !this.muted ? 0.05 : 0, this.ctx.currentTime, 0.2); },
+  music(on) {
+    this.musicOn = !!on;
+    if (!this._go()) { if (!on && this._musk) { try { this._musk.stop(); } catch (e) {} this._musk = null; } return; }
+    if (on && !this._musk) {
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.type = 'triangle'; o.frequency.value = 196; g.gain.value = 0.015;
+      o.connect(g); g.connect(this.master); o.start(); this._musk = o; this._musg = g;
+    } else if (!on && this._musk) { try { this._musk.stop(); } catch (e) {} this._musk = null; }
+  },
+  toggle() { this.muted = !this.muted; if (this.master) this.master.gain.value = this.muted ? 0 : 0.35; if (this.muted) this.crowd(false); const b = document.getElementById('muteBtn'); if (b) b.textContent = this.muted ? '🔇' : '🔊'; }
+};
+window.__fireRush.audio = audio;
+document.getElementById('muteBtn').addEventListener('click', (e) => { e.stopPropagation(); audio.unlock(); audio.toggle(); });
 
 (async () => {
   await loadAssets();
