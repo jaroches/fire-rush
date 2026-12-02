@@ -659,7 +659,7 @@ function mcFootOri(m, d, side, t, out) {
   let pitch = Math.atan2(_mv2.y, h) - 0.18; pitch = Math.max(-0.5, Math.min(0.7, pitch));
   const tc = m.touches[0];
   if (side === mcRollSide(m, d)) { const k = Math.min(1, Math.max(0, Math.min(t - tc.t0 + 0.05, tc.t1 + 0.05 - t) / 0.05));
-    if (tc.surf === 'sole') pitch = pitch * (1 - k) - 1.05 * k; else if (tc.surf === 'inside') { pitch *= 1 - k; yaw = yaw * (1 - k) + d * 0.3 * k; } else if (tc.surf === 'outside') { pitch *= 1 - k; yaw = yaw * (1 - k) + d * 0.25 * k; } } // sole faces down onto the ball
+    if (tc.surf === 'sole') pitch = pitch * (1 - k) + 0.4 * k; else if (tc.surf === 'inside') { pitch *= 1 - k; yaw = yaw * (1 - k) + d * 0.3 * k; } else if (tc.surf === 'outside') { pitch *= 1 - k; yaw = yaw * (1 - k) + d * 0.25 * k; } } // +X lifts the toes; the sole faces down
   return out.setFromEuler(_eu.set(pitch, yaw, 0, 'YXZ'));
 }
 // ankle target in G: captured ankle; the rolling foot is raised onto the top of the ball around the contact window
@@ -885,6 +885,20 @@ function ikLeg(side, target, footQ, hint) {
   ca.getWorldPosition(_K); fo.getWorldPosition(_F);
   aimBone(ca, _b.subVectors(_F, _K), _c.subVectors(Tc, _K));
   ca.getWorldQuaternion(_q2); fo.quaternion.copy(_q2.invert().multiply(footQ)); fo.updateMatrixWorld(true);
+}
+function ikArm(side, target, handQ, hint) {
+  const b = hero.bones, th = b['upperarm_' + side], ca = b['lowerarm_' + side], fo = b['hand_' + side];
+  if (!th || !ca || !fo) return;
+  th.getWorldPosition(_H); ca.getWorldPosition(_K); fo.getWorldPosition(_F);
+  const l1 = _H.distanceTo(_K), l2 = _K.distanceTo(_F);
+  _u.subVectors(target, _H); let dd = _u.length(); _u.divideScalar(dd || 1); dd = Math.min(Math.max(dd, Math.abs(l1 - l2) + 0.02), l1 + l2 - 0.003);
+  _n.copy(hint).addScaledVector(_u, -hint.dot(_u)); if (_n.lengthSq() < 1e-6) _n.set(-1, 0.2, 0); _n.normalize();
+  const a = (l1 * l1 - l2 * l2 + dd * dd) / (2 * dd), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+  const Kt = _a.copy(_H).addScaledVector(_u, a).addScaledVector(_n, h), Tc = _T.copy(_H).addScaledVector(_u, dd);
+  aimBone(th, _b.subVectors(_K, _H), _c.subVectors(Kt, _H));
+  ca.getWorldPosition(_K); fo.getWorldPosition(_F);
+  aimBone(ca, _b.subVectors(_F, _K), _c.subVectors(Tc, _K));
+  ca.getWorldQuaternion(_q2); fo.quaternion.copy(_q2.invert().multiply(handQ)); fo.updateMatrixWorld(true);
 }
 // Sample the jog once so a landing, slide, or roll-over can re-enter on the matching step.
 function bakeJog() {
@@ -1196,6 +1210,7 @@ function applySkillPose(dt) {
     for (const s of SIDES) {
       b['foot_' + s].getWorldPosition(_tw[s]); b['foot_' + s].getWorldQuaternion(_tq[s]);
       _hint[s].set(0, 0, -1).applyQuaternion(_gq).add(_a.set(0, 0.25, 0));
+      let soleDown = false;
       for (const sk of list) {
         const w = moveW(sk); if (w <= 0) continue; const t = Math.min(1, sk.t) * sk.m.T;
         footTargetG(sk.m, sk.d, s, t, _mp);
@@ -1203,11 +1218,10 @@ function applySkillPose(dt) {
         if (sk === SK && sk.fade === 0 && sk.m.id === 'rollover' && s === mcRollSide(sk.m, sk.d)) {
           const tc0 = sk.m.touches && sk.m.touches[0];
           if (tc0 && t >= tc0.t0 && t <= tc0.t1) {
-            const u = (t - tc0.t0) / Math.max(0.04, tc0.t1 - tc0.t0);
-            const stick = u < 0.5 ? 1 : Math.max(0, 1 - (u - 0.5) / 0.5);
-            _mp.x = _mp.x * (1 - stick) + BS.p.x * stick;
-            _mp.z = _mp.z * (1 - stick) + BS.p.z * stick;
-            _mp.y = Math.max(_mp.y, BR + 0.2);
+            // Ankle directly over the ball, high enough for a bent knee. The sole is posed separately.
+            soleDown = true;
+            const ballX = _mp.x, ballZ = Math.max(-0.55, Math.min(-0.38, _mp.z));
+            _mp.set(ballX, BR + 0.15, ballZ);
           }
         }
         if (sk.m.mc && sk.fade === 0 && s !== mcRollSide(sk.m, sk.d) && !mcOwns(sk.m, sk.d, s)) {
@@ -1232,12 +1246,13 @@ function applySkillPose(dt) {
         footOri(sk.m, sk.d, s, t, _mq);
         if (sk === SK && sk.fade === 0 && sk.m.id === 'rollover' && s === mcRollSide(sk.m, sk.d)) {
           const tc0 = sk.m.touches && sk.m.touches[0];
-          if (tc0 && t >= tc0.t0 && t <= tc0.t1) _mq.setFromEuler(_eu.set(-1.15, sk.d * 0.15, 0, 'YXZ'));
+          if (tc0 && t >= tc0.t0 && t <= tc0.t1) _mq.setFromEuler(_eu.set(0.65, sk.d * 0.08, 0, 'YXZ'));
         }
         _mq.premultiply(_gq).multiply(FOOT_REL[s]);
         _tw[s].lerp(_mp, w); _tq[s].slerp(_mq, w);
         footOri(sk.m, sk.d, s, t, _q3); _hint[s].lerp(_a.set(0, 0.2, -1).applyQuaternion(_q3).applyQuaternion(_gq), w);
       }
+      if (soleDown) _hint[s].set(0, 1.25, -0.2);
       ikLeg(s, _tw[s], _tq[s], _hint[s]);
     }
   }
@@ -1273,7 +1288,12 @@ function applySkillPose(dt) {
     if (tc) {
       // contact: pin the ball to the ACTUAL foot surface after IK (exact contact even if IK clamps or blends)
       const fo = b['foot_' + tc.side]; fo.getWorldPosition(_bw); fo.getWorldQuaternion(_q1); _q1.multiply(_q2.copy(FOOT_REL[tc.side]).invert());
-      _bw.add(surfOff(tc.side, tc.surf, _c).applyQuaternion(_q1)); hero.group.worldToLocal(_bw); _bw.y = Math.max(BR, _bw.y);
+      if (SK.m.id === 'rollover' && tc.surf === 'sole') {
+        // Keep the ball under the arch. The dorsiflexed sole offset would throw it out to the toe.
+        hero.group.worldToLocal(_bw); _bw.y = BR; _bw.z -= 0.07;
+      } else {
+        _bw.add(surfOff(tc.side, tc.surf, _c).applyQuaternion(_q1)); hero.group.worldToLocal(_bw); _bw.y = Math.max(BR, _bw.y);
+      }
       BS.p.copy(_bw); pinned = tc; phys = false;
     } else if (t < last || !aimedMove(SK.m)) { freeBall(SK, t, BS.p); phys = false; } // only the airborne rainbow keeps its authored flight
   }
@@ -1326,34 +1346,94 @@ function applySkillPose(dt) {
   if (P.slideT > 0 && !(SK.m && SK.fade === 0)) poseSlide();
   else if (P.slideT <= 0 && hero.model) { if (hero.model.position.y < -0.01) hero.model.position.y = 0; if (Math.abs(hero.model.rotation.x) > 0.01) hero.model.rotation.x = 0; }
 }
-function poseSlide() {
-  // Feet-first slide. This rig's pelvis local Z is up, so the drop is on Z.
-  // A standing hip only has ~0.3 m of forward reach; dropping it is what lets the legs lead.
-  if (!hero || !hero.bones.foot_l || !FOOT_REL.l || !hero.bones.pelvis) return;
-  const u = 1 - P.slideT / SLIDE_T;
-  const extend = Math.sin(Math.min(1, u / 0.2) * Math.PI * 0.5);
-  hero.model.position.y = 0;
-  hero.model.rotation.y = Math.PI;
-  hero.model.rotation.x = 0.48 * extend;
-  hero.bones.pelvis.position.z -= 0.40 * extend;
+const _skinM = new THREE.Matrix4(), _skinV = new THREE.Vector3(), _skinA = new THREE.Vector3();
+// Lowest skinned vertex. hipMin is the pelvis/thigh/spine shell (the butt), minY is the whole body.
+function skinnedMinY(root) {
+  let minY = 1e9, hipMin = 1e9;
+  if (!root) return { minY, hipMin };
+  root.updateWorldMatrix(true, true);
+  root.traverse(o => {
+    if (!o.isSkinnedMesh || !o.skeleton || !o.geometry.attributes.position) return;
+    const pos = o.geometry.attributes.position, si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight;
+    if (!si || !sw) return;
+    o.skeleton.update();
+    const bm = o.skeleton.boneMatrices, bones = o.skeleton.bones, bind = o.bindMatrix, ibind = o.bindMatrixInverse;
+    for (let i = 0; i < pos.count; i++) {
+      _skinV.fromBufferAttribute(pos, i).applyMatrix4(bind);
+      _skinA.set(0, 0, 0);
+      let hipW = 0, top = 0, topB = 0;
+      for (let k = 0; k < si.itemSize; k++) {
+        const w = sw.getComponent(i, k); if (w < 1e-4) continue;
+        const bi = si.getComponent(i, k);
+        if (w > top) { top = w; topB = bi; }
+        _skinM.fromArray(bm, bi * 16);
+        const e = _skinM.elements, x = _skinV.x, y = _skinV.y, z = _skinV.z;
+        _skinA.x += (e[0] * x + e[4] * y + e[8] * z + e[12]) * w;
+        _skinA.y += (e[1] * x + e[5] * y + e[9] * z + e[13]) * w;
+        _skinA.z += (e[2] * x + e[6] * y + e[10] * z + e[14]) * w;
+      }
+      const nm = bones[topB] && bones[topB].name || '';
+      if (/pelvis|thigh/.test(nm)) hipW = 1;
+      _skinV.copy(_skinA).applyMatrix4(ibind).applyMatrix4(o.matrixWorld);
+      if (_skinV.y < minY) minY = _skinV.y;
+      if (hipW && _skinV.y < hipMin) hipMin = _skinV.y;
+    }
+  });
+  return { minY, hipMin };
+}
+function poseSlideLimbs(extend) {
   hero.group.updateMatrixWorld(true);
-  hero.group.getWorldQuaternion(_gq);
-  if (hero.bones.upperarm_l) rotFrame(hero.bones.upperarm_l, 0.2 * extend, 0, -0.85 * extend);
-  if (hero.bones.upperarm_r) rotFrame(hero.bones.upperarm_r, 0.2 * extend, 0, 0.85 * extend);
-  hero.group.updateMatrixWorld(true);
-  hero.bones.pelvis.getWorldPosition(_bw);
+  hero.bones.pelvis.getWorldPosition(_np);
+  const hip = { x: _np.x, y: _np.y, z: _np.z };
+  // Lead leg long, trail leg folded under. Ankle targets stay clear of the grass so the boots do too.
   const feet = {
-    r: { x: _bw.x + 0.32, y: 0.08, z: _bw.z - 0.16 - 0.56 * extend, pitch: 0.65 },
-    l: { x: _bw.x - 0.40, y: 0.10, z: _bw.z - 0.08 - 0.36 * extend, pitch: 0.3 },
+    r: { x: hip.x + 0.16, y: 0.16, z: hip.z - 0.78 * extend - 0.12 },
+    l: { x: hip.x - 0.16, y: 0.15, z: hip.z + 0.06 },
   };
   for (const s of SIDES) {
     const f = feet[s];
     _mp.set(f.x, f.y, f.z);
-    _mq.setFromEuler(_eu.set(f.pitch * extend, 0, 0, 'YXZ'));
+    _mq.setFromEuler(_eu.set(s === 'r' ? 0.2 : 0.1, 0, 0, 'YXZ'));
     hero.group.getWorldQuaternion(_q1);
-    const footQ = _q1.clone().multiply(_mq).multiply(FOOT_REL[s]);
-    ikLeg(s, _mp, footQ, _a.set((s === 'r' ? 0.25 : -0.35), 1, -0.2));
+    ikLeg(s, _mp, _q1.clone().multiply(_mq).multiply(FOOT_REL[s]), _a.set(s === 'r' ? 0.1 : -0.15, s === 'r' ? 0.45 : 0.9, s === 'r' ? -0.2 : 0.35));
   }
+  hero.group.updateMatrixWorld(true);
+  hero.bones.pelvis.getWorldPosition(_np);
+  const shoulder = hero.bones.upperarm_l.getWorldPosition(_H);
+  const elbow = hero.bones.lowerarm_l.getWorldPosition(_K);
+  const hand = hero.bones.hand_l.getWorldPosition(_F);
+  const reach = Math.max(0.2, shoulder.distanceTo(elbow) + elbow.distanceTo(hand) - 0.05);
+  _mp.set(shoulder.x - 0.12, 0.07, shoulder.z + 0.28);
+  const arm = _u.subVectors(_mp, shoulder);
+  if (arm.length() > reach) { arm.setLength(reach); _mp.copy(shoulder).add(arm); }
+  _mq.setFromEuler(_eu.set(1.1, 0, 0.4, 'YXZ'));
+  hero.group.getWorldQuaternion(_q1);
+  ikArm('l', _mp, _q1.clone().multiply(_mq), _a.set(-0.9, 0.15, 0.2));
+}
+function poseSlide() {
+  // Feet-first slide. The lean is the whole model, about 35°. The feet are replanted after the body is lifted, so the hips can sit on the grass without the mesh going through it.
+  if (!hero || !hero.bones.foot_l || !FOOT_REL.l || !hero.bones.pelvis) return;
+  const u = 1 - P.slideT / SLIDE_T;
+  const extend = Math.sin(Math.min(1, u / 0.18) * Math.PI * 0.5);
+  hero.model.position.set(0, 0, 0);
+  hero.model.rotation.x = 0.8 * extend;
+  hero.model.rotation.y = Math.PI;
+  hero.group.updateMatrixWorld(true);
+  hero.group.getWorldQuaternion(_gq);
+  if (hero.bones.clavicle_l) rotFrame(hero.bones.clavicle_l, 0.7 * extend, 0, -0.35 * extend);
+  if (hero.bones.upperarm_l) rotFrame(hero.bones.upperarm_l, 1.1 * extend, 0.2 * extend, -0.4 * extend);
+  if (hero.bones.upperarm_r) rotFrame(hero.bones.upperarm_r, 0.15 * extend, 0, 0.8 * extend);
+  poseSlideLimbs(extend);
+  let g = skinnedMinY(hero.model);
+  if (g.minY < -0.01) { hero.model.position.y += -0.005 - g.minY; poseSlideLimbs(extend); g = skinnedMinY(hero.model); }
+  if (g.hipMin > 0.035) {
+    hero.model.position.y -= Math.min(0.6, g.hipMin - 0.012);
+    poseSlideLimbs(extend);
+    g = skinnedMinY(hero.model);
+    if (g.minY < -0.01) { hero.model.position.y += -0.005 - g.minY; poseSlideLimbs(extend); g = skinnedMinY(hero.model); }
+  }
+  // Bring the lowest vertex onto the grass. Feet are replanted, so this seats the hips.
+  if (g.minY > 0.02) { hero.model.position.y -= g.minY - 0.012; poseSlideLimbs(extend); }
 }
 // streak trail + dust puff
 const trail = [];
@@ -1521,7 +1601,7 @@ function frame() {
       camera.position.y -= 0.38 * dip; camLook.y -= 0.2 * dip; camera.lookAt(camLook);
     }
     if (window.__camLow) { camera.position.set(P.x + 0.9, 0.75, 2.3); camera.lookAt(P.x - 0.1, 0.25, -0.6); } // test/render hook only (game camera unchanged)
-    if (window.__camSide) { camera.position.set(P.x + 2.6, 1.05, 0.4); camera.lookAt(P.x, 0.55, -0.35); }
+    if (window.__camSide) { camera.position.set(P.x + 3.4, 1.45, 1.5); camera.lookAt(P.x, 0.45, -0.15); }
     else penalty.applyCam(dt);
   }
   if (S.state !== 'title') faceL.intensity = 0;
@@ -1540,7 +1620,7 @@ const penalty = createPenalty({
   baseFov: () => { const b = viewBox(); return b.w / Math.max(1, b.h) < 0.75 ? 72 : 62; },
   scratch: { q: new THREE.Quaternion(), axis: new THREE.Vector3(), v: new THREE.Vector3(), v2: new THREE.Vector3() }
 });
-window.__fireRush = { feetG: () => SIDES.map(s => { const v = hero.bones["ball_" + s].getWorldPosition(new THREE.Vector3()); hero.group.worldToLocal(v); return s + ":" + v.x.toFixed(2) + "," + v.y.toFixed(2) + "," + v.z.toFixed(2); }).join(" "), S, P, SK, SM, SLOW, MOVES, ROLLOVER, BS, SURF, FOOT_REL, act, get footBall() { return footBall; }, get hero() { return hero; }, THREE, startGame, gameOver, penalty, BEAT };
+window.__fireRush = { feetG: () => SIDES.map(s => { const v = hero.bones["ball_" + s].getWorldPosition(new THREE.Vector3()); hero.group.worldToLocal(v); return s + ":" + v.x.toFixed(2) + "," + v.y.toFixed(2) + "," + v.z.toFixed(2); }).join(" "), S, P, SK, SM, SLOW, MOVES, ROLLOVER, BS, SURF, FOOT_REL, act, get footBall() { return footBall; }, get hero() { return hero; }, THREE, startGame, gameOver, penalty, BEAT, skinnedMinY: () => skinnedMinY(hero.model) };
 
 // Synthesized in the browser. No sample files. The context stays closed until the first tap.
 const audio = {
