@@ -17,6 +17,10 @@ The jog's cadence, stride, and planted foot are adjusted in code so the foot sta
 
 Every lane change is the sole roll-over. The upper body is the retargeted clip already in `assets/rollover.glb` (in the repo since v10). The seven skill moves and their clips (chop, step-over, roulette, elastico, croqueta, heel-to-heel, rainbow) are not used. The run stays the CC0 Quaternius jog.
 
+Sound is synthesized in the browser with the Web Audio API (oscillators and noise). No audio files are shipped, so there is nothing to license. The context is created on the first tap.
+
+The slide is a feet-first pose solved in code (hips down, legs extended, torso back). The Mixamo slide-tackle clip was not in this checkout, so no Mixamo file was added for it.
+
 The penalty strike (`assets/penalty.glb`) and the goalkeeper set (`assets/keeper.glb`: idle, dive left, dive right, catch, scoop, plus an unused fist-pump) are Mixamo clips — Penalty Kick, Goalkeeper Idle, Goalkeeper Diving Save Left/Right, Goalkeeper Catch, Goalkeeper Scoop, Fist Pump — retargeted onto this UAL rig in Blender the same way as the roll-over (bone-direction swing, pelvis root motion kept). The raw FBX files are not in the repo. Mixamo animations are used here at the project owner's request; Adobe's terms restrict redistribution of the unmodified files.
 
 Free motion sources reviewed (Nov 2026) and not used:
